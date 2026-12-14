@@ -1,0 +1,61 @@
+name: Staging visual review
+on:
+  push:
+    branches: [staging/cv-visual-review]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Assert content unchanged from reviewed baseline
+        run: git diff --exit-code 62006485c148ac4652a9beead4e25bacfbeae3a1 HEAD -- index.html script.js assets/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Render actual site on isolated localhost
+        run: |
+          python3 -m http.server 8765 > /tmp/preview.log 2>&1 &
+          mkdir -p screenshots
+          node <<'JS'
+          const {chromium} = require('playwright');
+          const assert = require('node:assert/strict');
+          (async () => {
+            const browser = await chromium.launch();
+            for (const [width, height] of [[1440,1000],[768,1024],[390,844],[320,740]]) {
+              const page = await browser.newPage({viewport:{width,height}, deviceScaleFactor:1});
+              await page.goto('http://127.0.0.1:8765/', {waitUntil:'networkidle', timeout:45000});
+              await page.waitForFunction(() => document.body.getAttribute('data-theme') === 'dark');
+              await page.waitForFunction(() => document.querySelector('#typed-text').textContent.length > 50);
+              for (const theme of ['dark','light']) {
+                if (theme === 'light') await page.locator('#theme-toggle').click();
+                assert.equal(await page.locator('body').getAttribute('data-theme'), theme);
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Horizontal overflow');
+                assert.equal(await page.locator('.profile-photo').evaluate(e=>e.complete && e.naturalWidth>0), true, 'Photo failed to load');
+                await page.screenshot({path:'screenshots/'+width+'-'+theme+'-top.png'});
+                await page.locator('#experience').scrollIntoViewIfNeeded();
+                await page.screenshot({path:'screenshots/'+width+'-'+theme+'-experience.png'});
+                await page.locator('#skills').scrollIntoViewIfNeeded();
+                await page.locator('.skill-item').first().click();
+                assert.equal(await page.locator('#ml-desc').isVisible(), true);
+                await page.screenshot({path:'screenshots/'+width+'-'+theme+'-skills.png'});
+                await page.locator('.skill-item').first().click();
+                await page.evaluate(()=>window.scrollTo(0,0));
+                if (width === 1440 || width === 390) await page.screenshot({path:'screenshots/'+width+'-'+theme+'-full.png',fullPage:true});
+              }
+              await page.close();
+            }
+            await browser.close();
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cv-staging-screenshots
+          path: screenshots/
+          retention-days: 7
