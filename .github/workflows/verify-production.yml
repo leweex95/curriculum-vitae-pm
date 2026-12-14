@@ -1,0 +1,33 @@
+name: Verify production CV
+on:
+  push:
+    branches: [staging/cv-production-verification]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Confirm production matches merged site
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://leweex95.github.io/curriculum-vitae-pm/
+          for attempt in $(seq 1 36); do
+            if curl -fsSL --max-time 12 "${base}styles.css?verify=36587809&attempt=${attempt}" -o /tmp/live.css && cmp -s styles.css /tmp/live.css; then
+              echo "Exact merged stylesheet served by production"
+              break
+            fi
+            if [ "$attempt" -eq 36 ]; then echo "Production did not match merged CSS"; exit 1; fi
+            sleep 8
+          done
+          for file in index.html script.js assets/Levente_Csibi_CV.pdf; do
+            curl -fsSL --max-time 25 "${base}${file}?verify=36587809" -o /tmp/live-asset
+            cmp "$file" /tmp/live-asset
+            echo "Production asset matches: $file"
+          done
+          curl -fsSL --max-time 20 "${base}?verify=36587809" -o /tmp/live-index
+          cmp index.html /tmp/live-index
+          echo "Production root matches merged index.html"
